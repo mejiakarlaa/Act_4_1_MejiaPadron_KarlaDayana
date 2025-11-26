@@ -1,0 +1,163 @@
+Sistema de Gestión de Tutorías Académicas - Documentación Técnica
+
+Karla Dayana Mejia Padron
+
+1. Descripción General
+
+Esta aplicación es una Single Page Application (SPA) progresiva desarrollada con Vue.js 3 y Tailwind CSS. Su propósito es permitir a estudiantes universitarios buscar, agendar y gestionar tutorías académicas con profesores, así como mantener comunicación directa mediante un sistema de chat integrado.
+
+El sistema sigue una arquitectura basada en Diseño Atómico (Atomic Design) para garantizar la modularidad, reutilización y mantenibilidad del código.
+
+2. Arquitectura y Tecnologías
+
+Framework: Vue.js 3 (Composition API).
+
+Estilos: Tailwind CSS (Utility-first).
+
+Iconografía: FontAwesome 6.
+
+Diseño: Fully Responsive (Mobile-First approach). Se adapta fluidamente desde teléfonos móviles hasta pantallas de laptop/escritorio sin bordes fijos.
+
+Gestión de Estado: Reactividad nativa de Vue (ref, reactive) centralizada en el componente raíz.
+
+3. Estructura de Componentes (Atomic Design)
+
+La interfaz de usuario se descompone en tres niveles jerárquicos:
+
+3.1. Átomos (Componentes Base)
+
+Son los bloques indivisibles de la interfaz. No contienen lógica de negocio compleja.
+
+Componente
+
+Descripción
+
+Props Principales
+
+<AppButton>
+
+Botón universal con variantes de estilo.
+
+variant ('primary', 'secondary', 'danger', 'send'), block, size, disabled
+
+<AppInput>
+
+Campo de entrada de texto con validación visual.
+
+label, placeholder, type, modelValue, error
+
+<StarRating>
+
+Visualización interactiva de calificación (1-5 estrellas).
+
+modelValue, readonly
+
+<AppCalendar>
+
+Calendario visual reutilizable para agenda y selección.
+
+monthName, selectedDate, events (días marcados)
+
+<AppModal>
+
+Contenedor para ventanas emergentes (popups).
+
+title
+
+3.2. Moléculas (Componentes Compuestos)
+
+Agrupan átomos para formar unidades funcionales.
+
+Componente
+
+Descripción
+
+Funcionalidad
+
+<SessionCard>
+
+Tarjeta de resumen de una tutoría.
+
+Muestra avatar, nombre, materia, fecha/hora y botón de opciones (cancelar).
+
+<SearchResultCard>
+
+Tarjeta de resultado en búsquedas.
+
+Muestra perfil resumido del profesor y botón para ver perfil completo.
+
+<ChatListItem>
+
+Renglón en la lista de conversaciones.
+
+Muestra avatar, último mensaje, hora y contador de no leídos.
+
+<NavBar>
+
+Barra de navegación principal.
+
+Navegación entre secciones (Inicio, Buscar, Calendario, Usuario).
+
+3.3. Organismos / Vistas (Páginas)
+
+Son las pantallas completas que orquestan la interacción del usuario.
+
+ViewLogin: Formulario de autenticación. Valida credenciales antes de permitir el acceso.
+
+ViewDashboard: Pantalla principal (Home). Muestra el resumen de próximas sesiones, notificaciones y saludo personalizado.
+
+ViewSearch: Buscador en tiempo real. Filtra la base de datos de tutores por nombre o especialidad.
+
+ViewTutorProfile: Perfil detallado. Muestra biografía, disponibilidad y permite iniciar tres acciones: Agendar, Chatear o Calificar.
+
+ViewBooking: (Nuevo) Flujo de reservación. Utiliza AppCalendar para seleccionar fecha y botones para hora.
+
+ViewCalendarGlobal: Vista de agenda completa. Muestra todas las sesiones confirmadas marcadas en el calendario.
+
+ViewChatList: Bandeja de entrada de mensajes.
+
+ViewChatDetail: Sala de chat individual. Permite enviar y recibir mensajes simulados en tiempo real.
+
+ViewUserProfile: Panel de configuración del usuario. Acceso a edición de datos y cierre de sesión.
+
+ViewEditProfile: Formulario para actualizar nombre y facultad del usuario.
+
+4. Gestión de Datos y Estado
+
+La aplicación simula un backend utilizando almacenamiento en memoria (variables reactivas ref dentro de setup()).
+
+Bases de Datos Simuladas (Stores)
+
+userData: Almacena la sesión actual (Nombre, Facultad, Email).
+
+tutorsDB: Lista estática de profesores con sus metadatos (ID, Nombre, Especialidad, Rating, Bio).
+
+sessionsDB: Lista dinámica de citas agendadas. Se actualiza al confirmar una reserva o cancelar.
+
+chatsDB: Historial de conversaciones. Se crea dinámicamente cuando el usuario inicia un chat con un profesor nuevo.
+
+Flujos Principales Implementados
+
+Reserva de Tutoría:
+
+Usuario selecciona Tutor -> Clic "Agendar" -> Selecciona Fecha (Calendario) -> Selecciona Hora -> Confirmar.
+
+Resultado: Se agrega un objeto a sessionsDB y aparece en el Dashboard.
+
+Sistema de Chat:
+
+Usuario clic "Mensaje" en perfil -> Se busca o crea conversación en chatsDB.
+
+Usuario envía mensaje -> Se agrega a la lista de mensajes local -> Simulación de respuesta automática del tutor tras 1 segundo.
+
+Edición de Perfil:
+
+Usuario cambia nombre en ViewEditProfile -> Se actualiza la variable reactiva userData -> El cambio se refleja instantáneamente en el Dashboard y menú lateral.
+
+5. Adaptabilidad (Responsive Design)
+
+El diseño utiliza un enfoque fluido para adaptarse a cualquier dispositivo:
+
+Móvil: La aplicación ocupa el 100% del viewport (w-full h-full), eliminando bordes innecesarios para una experiencia nativa.
+
+Escritorio/Laptop: El contenido se centra automáticamente en una columna de ancho máximo (max-w-lg), evitando que los formularios y textos se estiren demasiado en pantallas anchas, manteniendo la legibilidad y estética.

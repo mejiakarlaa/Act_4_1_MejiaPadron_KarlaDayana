@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Sistema de Tutorías UASLP</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+        
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        .fade-enter-active, .fade-leave-active { transition: opacity 0.2s ease; }
+        .fade-enter-from, .fade-leave-to { opacity: 0; }
+        .modal-backdrop { background-color: rgba(0, 0, 0, 0.6); backdrop-filter: blur(2px); }
+        
+        .day-cell.selected { background-color: #1E90FF; color: white; font-weight: bold; }
+        .day-cell:hover:not(.empty):not(.disabled) { background-color: #EFF6FF; cursor: pointer; }
+        .day-cell.has-event::after { content: ''; position: absolute; bottom: 4px; width: 4px; height: 4px; background-color: #1E90FF; border-radius: 50%; }
+        .day-cell.selected.has-event::after { background-color: white; }
+        .day-cell.empty { cursor: default; }
+    </style>
+</head>
+<!-- BODY: Ocupa toda la pantalla sin márgenes -->
+<body class="h-screen w-full overflow-hidden bg-white text-gray-900">
+
+    <!-- APP CONTAINER: 100% Ancho y Alto -->
+    <div id="app" class="w-full h-full relative flex flex-col overflow-hidden">
+    </div>
+
+    <script>
+        const { createApp, ref, computed, reactive, nextTick } = Vue;
+
+        /* --- ÁTOMOS --- */
+        const AppButton = {
+            props: ['variant', 'block', 'size', 'disabled'],
+            template: `
+                <button 
+                    :disabled="disabled"
+                    :class="[
+                        'rounded-lg font-bold transition duration-200 flex items-center justify-center',
+                        block ? 'w-full' : '',
+                        size === 'sm' ? 'px-3 py-1.5 text-xs' : 'px-6 py-3 text-sm',
+                        disabled ? 'opacity-50 cursor-not-allowed bg-gray-300 text-gray-500' : '',
+                        getClasses
+                    ]"
+                    @click="!disabled && $emit('click', $event)"
+                >
+                    <slot></slot>
+                </button>
+            `,
+            computed: {
+                getClasses() {
+                    if (this.disabled) return '';
+                    const variants = {
+                        'primary': 'bg-[#1E90FF] text-white hover:bg-blue-600 shadow-md hover:shadow-lg',
+                        'secondary': 'bg-[#9CA3AF] text-white hover:bg-gray-500',
+                        'dark-grey': 'bg-[#808080] text-white hover:bg-gray-700',
+                        'light': 'bg-[#E5E7EB] text-gray-600 hover:bg-gray-200',
+                        'danger': 'bg-red-50 text-red-500 border border-red-200 hover:bg-red-100',
+                        'send': 'text-gray-400 hover:text-[#1E90FF]',
+                        'time-slot': 'border border-gray-300 text-gray-600 hover:border-blue-500 hover:text-blue-500',
+                        'time-slot-selected': 'bg-[#1E90FF] text-white border border-blue-500 shadow-md',
+                        'default': 'bg-gray-200 text-gray-700'
+                    };
+                    return variants[this.variant] || variants['default'];
+                }
+            }
+        };
+
+        const AppInput = {
+            props: ['label', 'placeholder', 'type', 'modelValue', 'error', 'disabled'],
+            emits: ['update:modelValue'],
+            template: `
+                <div class="mb-4">
+                    <label v-if="label" class="block text-xs font-medium text-gray-500 mb-1.5 ml-1">{{ label }}</label>
+                    <input 
+                        :type="type || 'text'" 
+                        :placeholder="placeholder"
+                        :disabled="disabled"
+                        class="w-full px-4 py-3.5 rounded-lg border bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-500 text-sm text-gray-800 placeholder-gray-400 transition-all"
+                        :class="[error ? 'border-red-500 bg-red-50' : 'border-gray-200', disabled ? 'opacity-60 cursor-not-allowed' : '']"
+                        :value="modelValue"
+                        @input="$emit('update:modelValue', $event.target.value)"
+                    >
+                    <p v-if="error" class="text-red-500 text-[10px] ml-1 mt-1 font-medium">{{ error }}</p>
+                </div>
+            `
+        };
+
+        const StarRating = {
+            props: ['modelValue', 'readonly'],
+            emits: ['update:modelValue'],
+            template: `
+                <div class="flex gap-1">
+                    <i v-for="i in 5" :key="i" class="fas fa-star transition-transform duration-150" 
+                       :class="[i <= modelValue ? 'text-yellow-400' : 'text-gray-300', readonly ? '' : 'cursor-pointer hover:scale-110']" 
+                       @click="!readonly && $emit('update:modelValue', i)"></i>
+                </div>
+            `
+        };
+
+        const AppCalendar = {
+            props: { monthName: { default: 'Diciembre 2025' }, selectedDate: Number, events: { default: [] } },
+            emits: ['select'],
+            setup() {
+                const days = [null,null,null,null,null,null,null, 1,2,3,4,5,6,7, 8,9,10,11,12,13,14, 15,16,17,18,19,20,21, 22,23,24,25,26,27,28, 29,30,31];
+                return { days };
+            },
+            template: `
+                <div class="mb-6 select-none bg-white">
+                    <h4 class="font-bold text-sm mb-4 text-gray-800">{{ monthName }}</h4>
+                    <div class="grid grid-cols-7 text-center text-[11px] gap-y-3 gap-x-1 text-gray-600 font-medium">
+                        <span class="text-gray-400 text-[10px]">Lu</span><span class="text-gray-400 text-[10px]">Ma</span><span class="text-gray-400 text-[10px]">Mi</span>
+                        <span class="text-gray-400 text-[10px]">Ju</span><span class="text-gray-400 text-[10px]">Vi</span><span class="text-gray-400 text-[10px]">Sa</span><span class="text-gray-400 text-[10px]">Do</span>
+                        <div v-for="(day, idx) in days" :key="idx" class="day-cell" :class="{'empty': !day, 'selected': day === selectedDate, 'has-event': events.includes(day)}" @click="day && $emit('select', day)">{{ day }}</div>
+                    </div>
+                </div>
+            `
+        };
+
+        const AppModal = {
+            props: ['title'],
+            template: `
+                <div class="fixed inset-0 modal-backdrop z-50 flex items-center justify-center p-4" @click.self="$emit('close')">
+                    <div class="bg-white rounded-2xl w-full max-w-xs p-6 shadow-2xl animate-fade-in transform transition-all scale-100">
+                        <h3 class="text-lg font-bold mb-4 text-center text-gray-800">{{ title }}</h3>
+                        <slot></slot>
+                        <div class="mt-6 flex justify-end"><button @click="$emit('close')" class="text-gray-500 text-xs font-bold px-4 py-2 hover:bg-gray-100 rounded-lg transition">Cerrar</button></div>
+                    </div>
+                </div>
+            `
+        };
+
+        /* --- MOLÉCULAS --- */
+
+        const SessionCard = {
+            props: ['session'],
+            components: { AppButton },
+            data() { return { showOptions: false } },
+            template: `
+                <div class="bg-white p-4 rounded-xl border border-gray-100 shadow-sm hover:shadow-md transition-shadow mb-3 relative">
+                    <div class="flex justify-between items-start">
+                        <div class="flex gap-3 items-center">
+                            <div class="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center text-blue-600 font-bold text-lg border border-blue-100 flex-shrink-0">{{ session.tutorName.charAt(0) }}</div>
+                            <div>
+                                <h4 class="font-bold text-sm text-gray-800">{{ session.tutorName }}</h4>
+                                <p class="text-[11px] text-gray-500 mb-1.5">{{ session.subject }}</p>
+                                <div class="text-[11px] text-gray-600 font-medium flex gap-3">
+                                    <span><i class="far fa-calendar mr-1 text-blue-400"></i> {{ session.date }}</span>
+                                    <span><i class="far fa-clock mr-1 text-blue-400"></i> {{ session.time }}</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="flex flex-col gap-2">
+                            <app-button variant="primary" size="sm">Detalles</app-button>
+                            <app-button variant="secondary" size="sm" @click="showOptions = !showOptions">{{ showOptions ? 'Cerrar' : 'Opciones' }}</app-button>
+                        </div>
+                    </div>
+                    <div v-if="showOptions" class="mt-3 pt-3 border-t border-gray-50 flex justify-end animate-fade-in">
+                        <app-button variant="danger" size="sm" @click="$emit('cancel', session.id)"><i class="fas fa-trash-alt mr-1"></i> Cancelar</app-button>
+                    </div>
+                </div>
+            `
+        };
+
+        const SearchResultCard = {
+            props: ['tutor'],
+            components: { AppButton, StarRating },
+            template: `
+                <div class="bg-white p-4 rounded-xl border border-gray-100 shadow-sm hover:shadow-md transition-shadow mb-3 flex justify-between items-center">
+                    <div class="flex gap-3 items-center">
+                        <div class="w-14 h-14 rounded-full bg-gray-100 flex items-center justify-center overflow-hidden border border-gray-200 flex-shrink-0">
+                            <img :src="'https://ui-avatars.com/api/?name=' + tutor.name + '&background=random'" class="w-full h-full object-cover">
+                        </div>
+                        <div>
+                            <h4 class="font-bold text-sm text-gray-800">{{ tutor.name }}</h4>
+                            <p class="text-[11px] text-gray-500">{{ tutor.specialty }}</p>
+                            <div class="mt-1"><star-rating :modelValue="tutor.rating" :readonly="true" class="text-[10px]"></star-rating></div>
+                        </div>
+                    </div>
+                    <app-button variant="primary" size="sm" @click="$emit('reserve')">Ver Perfil</app-button>
+                </div>
+            `
+        };
+
+        const ChatListItem = {
+            props: ['chat'],
+            template: `
+                <div class="flex items-center p-3.5 mb-2 bg-white hover:bg-gray-50 rounded-2xl cursor-pointer border-b border-gray-50 transition-all active:scale-[0.98]" @click="$emit('open', chat)">
+                    <div class="w-12 h-12 rounded-full bg-gray-200 mr-3 flex-shrink-0 overflow-hidden border border-gray-100">
+                        <img :src="'https://ui-avatars.com/api/?name=' + chat.tutorName + '&background=random'" class="w-full h-full object-cover">
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="flex justify-between items-center mb-1">
+                            <span class="font-bold text-sm text-gray-800 truncate">{{ chat.tutorName }}</span>
+                            <span class="text-[10px] text-gray-400">{{ chat.lastTime }}</span>
+                        </div>
+                        <p class="text-xs text-gray-500 truncate" :class="{'font-bold text-gray-800': chat.unread > 0}">{{ chat.lastMessage }}</p>
+                    </div>
+                    <div v-if="chat.unread > 0" class="w-5 h-5 bg-[#1E90FF] rounded-full text-white text-[10px] flex items-center justify-center ml-2 font-bold shadow-sm shadow-blue-200">{{ chat.unread }}</div>
+                </div>
+            `
+        };
+
+        const NavBar = {
+            props: ['activeTab'],
+            template: `
+                <nav class="bg-white h-[80px] px-6 flex justify-center gap-8 items-center pb-4 border-t border-gray-100 absolute bottom-0 w-full z-20 shadow-[0_-4px_20px_rgba(0,0,0,0.02)]">
+                    <button v-for="item in menu" :key="item.id" @click="$emit('navigate', item.id)" 
+                        class="flex flex-col items-center gap-1.5 w-16 transition-all active:scale-90 hover:text-blue-400" 
+                        :class="activeTab === item.id ? 'text-[#1E90FF]' : 'text-gray-300'">
+                        <i :class="[item.icon, 'text-2xl']"></i>
+                        <span class="text-[10px] font-medium">{{ item.label }}</span>
+                    </button>
+                </nav>
+            `,
+            data() {
+                return {
+                    menu: [
+                        { id: 'home', label: 'Inicio', icon: 'fas fa-home' },
+                        { id: 'search', label: 'Buscar', icon: 'fas fa-search' },
+                        { id: 'calendar', label: 'Calendario', icon: 'far fa-calendar-alt' },
+                        { id: 'profile-user', label: 'Usuario', icon: 'fas fa-user' }
+                    ]
+                }
+            }
+        };
+
+        /* --- VISTAS (Ajustadas con max-w-lg para centrar contenido en pantallas grandes) --- */
+
+        const ViewLogin = { 
+            components: { AppInput, AppButton },
+            data() { return { email: '', password: '', errors: {} } },
+            template: `
+                <div class="flex flex-col h-full w-full justify-center bg-white relative animate-fade-in items-center">
+                    <div class="w-full max-w-sm px-8">
+                        <h1 class="text-3xl font-bold text-center mb-12 text-gray-800 tracking-tight">Inicio de sesión</h1>
+                        <form @submit.prevent="validateLogin">
+                            <app-input label="Correo electrónico" placeholder="usuario@correo.com" type="email" v-model="email" :error="errors.email"></app-input>
+                            <app-input label="Contraseña" type="password" v-model="password" :error="errors.password"></app-input>
+                            <div class="mt-10"><app-button variant="primary" :block="true">Acceder</app-button></div>
+                        </form>
+                        <div class="mt-16 text-center w-full">
+                            <p class="text-xs text-gray-400 mb-3">¿Aún no tienes cuenta?</p>
+                            <div class="w-full flex justify-center"><app-button variant="secondary" @click="$emit('go-register')">Registrarse</app-button></div>
+                        </div>
+                    </div>
+                </div>
+            `,
+            methods: { validateLogin() { this.errors = {}; if (!this.email) this.errors.email = "Campo requerido"; if (!this.password) this.errors.password = "Campo requerido"; if (!Object.keys(this.errors).length) { const name = this.email.split('@')[0]; this.$emit('login-success', name.charAt(0).toUpperCase() + name.slice(1)); } } }
+        };
+
+        const ViewDashboard = {
+            components: { SessionCard, AppButton },
+            props: ['sessions', 'userData'],
+            template: `
+                <div class="h-full bg-white flex flex-col pt-10 animate-fade-in items-center w-full">
+                    <div class="w-full max-w-lg flex-1 flex flex-col overflow-hidden">
+                        <div class="text-center mb-8 px-6">
+                            <h2 class="text-2xl font-bold text-gray-800">Hola, {{ userData.name }}</h2>
+                            <p class="text-xs text-gray-400 mt-1 font-medium tracking-wide uppercase">{{ userData.faculty }}</p>
+                        </div>
+                        <div class="flex-1 overflow-y-auto px-6 pb-28 no-scrollbar">
+                            <h3 class="font-bold text-lg mb-4 text-gray-800">Próximas tutorías</h3>
+                            <div v-if="sessions.length > 0" class="mb-8 space-y-3">
+                                <session-card v-for="s in sessions" :key="s.id" :session="s" @cancel="$emit('cancel-session', $event)"></session-card>
+                            </div>
+                            <div v-else class="mb-8 p-8 bg-gray-50 rounded-2xl text-center border border-dashed border-gray-200">
+                                <i class="far fa-calendar-check text-3xl text-gray-300 mb-3"></i>
+                                <p class="text-sm text-gray-500 font-medium">Todo al día</p>
+                                <p class="text-xs text-gray-400 mt-1">No tienes tutorías pendientes</p>
+                            </div>
+                            <h3 class="font-bold text-lg mb-4 text-gray-800">Notificaciones</h3>
+                            <div class="bg-blue-50 border border-blue-100 rounded-2xl p-5 mb-4 relative">
+                                <h4 class="font-bold text-sm text-blue-900 mb-1">Perfil Verificado</h4>
+                                <p class="text-[11px] text-blue-600/80 mb-6 leading-relaxed">Tu cuenta está activa y lista para reservar tutorías académicas.</p>
+                                <div class="absolute bottom-4 right-4"><app-button variant="primary" size="sm">Detalles</app-button></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `
+        };
+
+        const ViewSearch = { 
+            components: { AppInput, SearchResultCard },
+            props: ['tutors'],
+            data() { return { searchTerm: '' } },
+            computed: { filtered() { return this.tutors.filter(t => t.name.toLowerCase().includes(this.searchTerm.toLowerCase()) || t.specialty.toLowerCase().includes(this.searchTerm.toLowerCase())); } },
+            template: `
+                <div class="h-full bg-white flex flex-col pt-6 animate-fade-in items-center w-full">
+                    <div class="w-full max-w-lg flex-1 flex flex-col overflow-hidden">
+                        <div class="px-6 mb-4"><button @click="$emit('back')" class="flex items-center gap-2 text-gray-500 hover:text-gray-800 transition-colors"><i class="fas fa-arrow-left"></i> <span class="text-xs font-bold">Regresar</span></button></div>
+                        <h2 class="text-2xl font-bold text-center mb-6 text-gray-800">Búsqueda</h2>
+                        <div class="px-6 flex-1 overflow-y-auto pb-28 no-scrollbar">
+                            <div class="mb-6 sticky top-0 bg-white z-10 pb-2">
+                                <input v-model="searchTerm" placeholder="Buscar por nombre o materia..." class="w-full px-4 py-3.5 rounded-xl border border-gray-200 bg-gray-50 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none text-sm transition-all">
+                            </div>
+                            <h3 class="font-bold text-lg mb-4 text-gray-800">Resultados ({{ filtered.length }})</h3>
+                            <div class="space-y-3 pb-4"><search-result-card v-for="t in filtered" :key="t.id" :tutor="t" @reserve="$emit('select-tutor', t)"></search-result-card></div>
+                        </div>
+                    </div>
+                </div>
+            `
+        };
+
+        const ViewTutorProfile = {
+            components: { AppButton, StarRating, AppModal },
+            props: ['tutor'],
+            data() { return { showRating: false, userRating: 0 } },
+            template: `
+                <div class="h-full bg-white flex flex-col pt-6 animate-fade-in items-center w-full">
+                    <div class="w-full max-w-lg flex-1 flex flex-col overflow-hidden">
+                        <div class="px-6 mb-4"><button @click="$emit('back')" class="flex items-center gap-2 text-gray-500 hover:text-gray-800"><i class="fas fa-arrow-left"></i> <span class="text-xs font-bold">Regresar</span></button></div>
+                        <div class="px-6 flex-1 overflow-y-auto pb-28 no-scrollbar">
+                            <div class="border border-gray-100 rounded-[32px] p-6 shadow-[0_10px_40px_rgba(0,0,0,0.03)] mb-6">
+                                <div class="flex gap-4 items-center mb-8">
+                                    <div class="w-20 h-20 rounded-full overflow-hidden bg-gray-100 border-2 border-white shadow-md"><img :src="'https://ui-avatars.com/api/?name=' + tutor.name + '&background=random'" class="w-full h-full object-cover"></div>
+                                    <div><h4 class="font-bold text-lg text-gray-900 leading-tight">{{ tutor.name }}</h4><p class="text-xs text-gray-500 mt-1">{{ tutor.specialty }}</p><div class="mt-2"><star-rating :modelValue="tutor.rating" :readonly="true" class="text-xs"></star-rating></div></div>
+                                </div>
+                                <div class="space-y-6 mb-8">
+                                    <div class="bg-gray-50 p-4 rounded-2xl">
+                                        <p class="text-xs text-gray-900 font-bold mb-1 uppercase tracking-wide">Biografía</p>
+                                        <p class="text-xs text-gray-600 leading-relaxed">{{ tutor.bio }}</p>
+                                    </div>
+                                    <div class="flex items-center gap-3 text-xs text-gray-600">
+                                        <i class="far fa-clock text-blue-500 text-lg"></i> <span>{{ tutor.availability }}</span>
+                                    </div>
+                                </div>
+                                <div class="flex flex-col gap-3">
+                                    <app-button variant="primary" :block="true" @click="$emit('start-booking', tutor)">Agendar Tutoría</app-button>
+                                    <app-button variant="dark-grey" :block="true" @click="$emit('open-chat', tutor)">Enviar Mensaje</app-button>
+                                    <app-button variant="light" :block="true" @click="showRating = true">Calificar Profesor</app-button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <app-modal v-if="showRating" title="Calificar" @close="showRating = false">
+                        <div class="flex flex-col items-center"><p class="text-sm text-gray-500 mb-6 text-center">¿Cómo calificarías tu experiencia con<br><strong>{{ tutor.name }}</strong>?</p><star-rating v-model="userRating" class="text-3xl mb-8 gap-2"></star-rating><app-button variant="primary" :block="true" @click="$emit('rate', {tutorId: tutor.id, rating: userRating}); showRating=false; userRating=0">Enviar Opinión</app-button></div>
+                    </app-modal>
+                </div>
+            `
+        };
+
+        const ViewBooking = {
+            components: { AppButton, AppCalendar },
+            props: ['tutor'],
+            data() { return { date: null, time: null, slots: ['10:00', '11:00', '16:00', '17:00'] } },
+            template: `
+                <div class="h-full bg-white flex flex-col pt-6 animate-fade-in items-center w-full">
+                    <div class="w-full max-w-lg flex-1 flex flex-col overflow-hidden">
+                        <div class="px-6 mb-2"><button @click="$emit('back')" class="flex items-center gap-2 text-gray-500 hover:text-gray-800"><i class="fas fa-arrow-left"></i> <span class="text-xs font-bold">Regresar</span></button></div>
+                        <h2 class="text-2xl font-bold text-center mb-1 text-gray-800">Reservación</h2>
+                        <p class="text-center text-xs text-gray-400 mb-6">Completa los datos de tu sesión</p>
+                        <div class="px-6 flex-1 overflow-y-auto pb-28 no-scrollbar">
+                             <div class="flex gap-3 items-center mb-8 bg-white p-1 rounded-full pr-4 border border-gray-100 shadow-sm w-fit mx-auto">
+                                <div class="w-8 h-8 rounded-full overflow-hidden bg-gray-100"><img :src="'https://ui-avatars.com/api/?name=' + tutor.name + '&background=random'" class="w-full h-full object-cover"></div>
+                                <h4 class="font-bold text-xs text-gray-800 pr-2">{{ tutor.name }}</h4>
+                            </div>
+                            <app-calendar :selected-date="date" @select="date = $event"></app-calendar>
+                            <div v-if="date" class="animate-fade-in mt-6">
+                                <h4 class="font-bold text-sm mb-3 text-gray-800">Horarios para el día {{ date }}</h4>
+                                <div class="grid grid-cols-4 gap-2 mb-8">
+                                    <app-button v-for="t in slots" :key="t" :variant="time === t ? 'time-slot-selected' : 'time-slot'" size="sm" @click="time = t">{{ t }}</app-button>
+                                </div>
+                            </div>
+                            <div class="mt-4 sticky bottom-0 bg-white pt-4 pb-8 border-t border-gray-50">
+                                <app-button variant="primary" :block="true" :disabled="!date || !time" @click="$emit('confirm', {date, time})">Confirmar Reserva</app-button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `
+        };
+
+        const ViewChatList = {
+            components: { ChatListItem }, props: ['chats'],
+            template: `
+                <div class="h-full bg-white flex flex-col pt-6 animate-fade-in items-center w-full">
+                    <div class="w-full max-w-lg flex-1 flex flex-col overflow-hidden">
+                        <div class="px-6 mb-2"><button @click="$emit('back')" class="flex items-center gap-2 text-gray-500 hover:text-gray-800"><i class="fas fa-arrow-left"></i> <span class="text-xs font-bold">Regresar</span></button></div>
+                        <h2 class="text-2xl font-bold text-center mb-6 text-gray-800">Mensajes</h2>
+                        <div class="px-6 flex-1 overflow-y-auto pb-28 no-scrollbar">
+                            <div v-if="chats.length > 0" class="space-y-1"><chat-list-item v-for="c in chats" :key="c.id" :chat="c" @open="$emit('open-chat-id', c.id)"></chat-list-item></div>
+                            <div v-else class="flex flex-col items-center justify-center h-64 text-gray-400"><i class="far fa-comments text-4xl mb-3 opacity-30"></i><p class="text-xs">No tienes mensajes aún</p></div>
+                        </div>
+                    </div>
+                </div>
+            `
+        };
+
+        const ViewChatDetail = {
+            props: ['chat'], data() { return { txt: '' } },
+            updated() { const el = this.$refs.msgs; if(el) el.scrollTop = el.scrollHeight; },
+            template: `
+                <div class="h-full bg-white flex flex-col animate-fade-in items-center w-full">
+                    <div class="w-full max-w-lg flex-1 flex flex-col overflow-hidden">
+                        <div class="pt-6 pb-3 px-4 bg-white border-b border-gray-100 z-10 flex items-center justify-between shadow-sm">
+                            <div class="flex items-center gap-3">
+                                <button @click="$emit('back')" class="text-gray-400 hover:text-gray-800"><i class="fas fa-arrow-left"></i></button>
+                                <div class="w-9 h-9 rounded-full overflow-hidden bg-gray-100"><img :src="'https://ui-avatars.com/api/?name=' + chat.tutorName + '&background=random'" class="w-full h-full object-cover"></div>
+                                <div><h3 class="font-bold text-sm text-gray-900">{{ chat.tutorName }}</h3><p class="text-[10px] text-green-500 font-medium flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-green-500"></span> En línea</p></div>
+                            </div>
+                        </div>
+                        <div class="flex-1 overflow-y-auto p-4 bg-[#F9FAFB]" ref="msgs">
+                            <div v-for="(m, i) in chat.messages" :key="i" class="mb-3 flex flex-col" :class="m.sender === 'me' ? 'items-end' : 'items-start'">
+                                <div class="max-w-[75%] p-3 rounded-2xl text-xs shadow-sm" :class="m.sender === 'me' ? 'bg-blue-500 text-white rounded-br-none' : 'bg-white text-gray-700 border border-gray-100 rounded-bl-none'">{{ m.text }}</div>
+                                <span class="text-[9px] text-gray-400 mt-1 mx-1">{{ m.time }}</span>
+                            </div>
+                        </div>
+                        <div class="p-3 bg-white border-t border-gray-100 pb-6"><div class="relative"><input v-model="txt" @keyup.enter="send" placeholder="Escribe un mensaje..." class="w-full pl-4 pr-12 py-3.5 rounded-full bg-gray-100 border-none focus:ring-2 focus:ring-blue-100 text-sm"><button @click="send" class="absolute right-2 top-1/2 transform -translate-y-1/2 w-9 h-9 bg-blue-500 text-white rounded-full flex items-center justify-center hover:bg-blue-600 transition"><i class="fas fa-paper-plane text-xs"></i></button></div></div>
+                    </div>
+                </div>
+            `,
+            methods: { send() { if(this.txt.trim()) { this.$emit('send', { chatId: this.chat.id, text: this.txt }); this.txt = ''; } } }
+        };
+
+        const ViewUserProfile = {
+            components: { AppButton }, props: ['userData'],
+            template: `
+                <div class="h-full bg-white flex flex-col pt-12 px-6 animate-fade-in items-center w-full">
+                    <div class="w-full max-w-lg flex-1 flex flex-col overflow-hidden">
+                        <div class="text-center mb-10">
+                            <div class="w-28 h-28 mx-auto rounded-full bg-blue-50 flex items-center justify-center text-4xl font-bold text-blue-500 mb-4 border-4 border-white shadow-xl ring-1 ring-gray-100">{{ userData.name.charAt(0) }}</div>
+                            <h2 class="text-2xl font-bold text-gray-900">{{ userData.name }}</h2>
+                            <p class="text-sm text-gray-500">{{ userData.faculty }}</p>
+                        </div>
+                        <div class="w-full space-y-4">
+                            <button @click="$emit('edit-profile')" class="w-full p-4 bg-gray-50 hover:bg-white hover:shadow-md border border-transparent hover:border-gray-100 rounded-2xl flex justify-between items-center text-sm font-bold text-gray-700 transition-all group"><div class="flex items-center gap-3"><div class="w-8 h-8 rounded-full bg-white flex items-center justify-center text-gray-400 group-hover:text-blue-500 transition-colors"><i class="fas fa-user-edit"></i></div> Mis Datos</div> <i class="fas fa-chevron-right text-xs text-gray-300"></i></button>
+                            <button @click="$emit('go-chats')" class="w-full p-4 bg-gray-50 hover:bg-white hover:shadow-md border border-transparent hover:border-gray-100 rounded-2xl flex justify-between items-center text-sm font-bold text-gray-700 transition-all group"><div class="flex items-center gap-3"><div class="w-8 h-8 rounded-full bg-white flex items-center justify-center text-gray-400 group-hover:text-blue-500 transition-colors"><i class="fas fa-comments"></i></div> Mis Mensajes</div> <i class="fas fa-chevron-right text-xs text-gray-300"></i></button>
+                        </div>
+                        <button @click="$emit('logout')" class="mt-auto mb-28 flex items-center justify-center gap-2 text-red-500 font-bold text-sm bg-red-50 hover:bg-red-100 px-6 py-4 rounded-2xl w-full transition-colors"><i class="fas fa-sign-out-alt"></i> Cerrar Sesión</button>
+                    </div>
+                </div>
+            `
+        };
+
+        const ViewEditProfile = { 
+            components: { AppInput, AppButton }, props: ['userData'], data() { return { form: {...this.userData} } },
+            template: `
+                <div class="h-full bg-white flex flex-col pt-6 animate-fade-in items-center w-full">
+                    <div class="w-full max-w-lg flex-1 flex flex-col overflow-hidden">
+                        <div class="px-6 mb-6"><button @click="$emit('cancel')" class="flex items-center gap-2 text-gray-500 hover:text-gray-800"><i class="fas fa-times"></i> <span class="text-xs font-bold">Cancelar</span></button></div>
+                        <h2 class="text-2xl font-bold text-center mb-8 text-gray-800">Editar Perfil</h2>
+                        <div class="px-6 space-y-2">
+                            <app-input label="Nombre Completo" v-model="form.name"></app-input>
+                            <app-input label="Facultad" v-model="form.faculty"></app-input>
+                            <div class="pt-6"><app-button variant="primary" :block="true" @click="$emit('save', form)">Guardar Cambios</app-button></div>
+                        </div>
+                    </div>
+                </div>
+            `
+        };
+
+        const ViewCalendarGlobal = { 
+            components: { AppButton, AppCalendar }, props: ['sessions'],
+            computed: { eventDays() { return this.sessions.map(s => parseInt(s.date)); } },
+            template: `
+                <div class="h-full bg-white flex flex-col pt-6 animate-fade-in items-center w-full">
+                    <div class="w-full max-w-lg flex-1 flex flex-col overflow-hidden">
+                        <div class="px-6 mb-4"><button @click="$emit('back')" class="flex items-center gap-2 text-gray-500 hover:text-gray-800"><i class="fas fa-arrow-left"></i> <span class="text-xs font-bold">Regresar</span></button></div>
+                        <h2 class="text-2xl font-bold text-center mb-6 text-gray-800">Mi Calendario</h2>
+                        <div class="px-6 flex-1 overflow-y-auto pb-28 no-scrollbar">
+                            <app-calendar :events="eventDays"></app-calendar>
+                            <div class="space-y-3">
+                                <div v-for="s in sessions" :key="s.id" class="bg-green-50 border border-green-100 rounded-xl p-4 flex justify-between items-center">
+                                    <div><h5 class="font-bold text-xs text-green-900 mb-1">Sesión Confirmada</h5><p class="text-[10px] text-green-700">{{ s.tutorName }} • {{ s.subject }}</p></div>
+                                    <div class="text-right"><span class="block text-xs font-bold text-green-800">{{ s.date }}</span><span class="text-[10px] text-green-600">{{ s.time }}</span></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `
+        };
+
+        /* --- APP ROOT --- */
+        createApp({
+            components: { ViewLogin, ViewDashboard, ViewSearch, ViewTutorProfile, ViewBooking, ViewCalendarGlobal, ViewUserProfile, ViewEditProfile, ViewChatList, ViewChatDetail, NavBar },
+            setup() {
+                const currentView = ref('login');
+                const selectedTutor = ref(null);
+                const bookingTutor = ref(null);
+                const selectedChat = ref(null);
+                const userData = ref({ name: 'Roberto Delgado', faculty: 'Ingeniería', email: '' });
+                const tutorsDB = ref([
+                    { id: 1, name: 'Dr. Carlos Ramírez', specialty: 'Cálculo Diferencial', rating: 4, bio: 'Profesor titular...', availability: 'Lun-Mie: 16:00' },
+                    { id: 2, name: 'Ing. Mariana López', specialty: 'Física I y II', rating: 5, bio: 'Ingeniera Mecatrónica...', availability: 'Mar-Jue: 10:00' },
+                    { id: 3, name: 'Lic. Juan Pérez', specialty: 'Programación Web', rating: 3, bio: 'Desarrollador Full Stack.', availability: 'Sab: 09:00' }
+                ]);
+                const sessionsDB = ref([{ id: 101, tutorName: 'Dr. Carlos Ramírez', subject: 'Cálculo Diferencial', date: '10 Dic', time: '16:00' }]);
+                const chatsDB = ref([]);
+
+                const handleLogin = (name) => { if(name) userData.value.name = name; currentView.value = 'home'; };
+                const navigate = (view) => { if (view === 'search') selectedTutor.value = null; currentView.value = view; };
+                const startBooking = (tutor) => { bookingTutor.value = tutor; currentView.value = 'booking'; };
+                const confirmBooking = ({date, time}) => {
+                    sessionsDB.value.push({ id: Date.now(), tutorName: bookingTutor.value.name, subject: bookingTutor.value.specialty, date: date + ' Dic', time });
+                    currentView.value = 'home';
+                };
+                const cancelSession = (id) => { if(confirm("¿Cancelar?")) sessionsDB.value = sessionsDB.value.filter(s => s.id !== id); };
+                const rateTutor = ({ tutorId, rating }) => { const t = tutorsDB.value.find(t => t.id === tutorId); if(t) t.rating = Math.round((t.rating + rating)/2); };
+                const updateProfile = (d) => { userData.value = {...d}; currentView.value = 'profile-user'; };
+                const openChat = (tutor) => {
+                    let chat = chatsDB.value.find(c => c.tutorId === tutor.id);
+                    if (!chat) { chat = { id: Date.now(), tutorId: tutor.id, tutorName: tutor.name, lastMessage: '', lastTime: 'Ahora', unread: 0, messages: [] }; chatsDB.value.unshift(chat); }
+                    selectedChat.value = chat; chat.unread = 0; currentView.value = 'chat-detail';
+                };
+                const openChatById = (id) => { const c = chatsDB.value.find(x => x.id === id); if(c) { selectedChat.value = c; c.unread = 0; currentView.value = 'chat-detail'; } };
+                const sendMessage = ({ chatId, text }) => {
+                    const c = chatsDB.value.find(x => x.id === chatId);
+                    if(c) {
+                        const time = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+                        c.messages.push({ sender: 'me', text, time }); c.lastMessage = text; c.lastTime = time;
+                        chatsDB.value = chatsDB.value.filter(x => x.id !== chatId); chatsDB.value.unshift(c);
+                        setTimeout(() => { c.messages.push({ sender: 'tutor', text: 'Ok, enterado.', time }); c.lastMessage = 'Ok, enterado.'; }, 1000);
+                    }
+                };
+
+                return {
+                    currentView, userData, sessions: sessionsDB, tutors: tutorsDB, chats: chatsDB, selectedTutor, selectedChat, bookingTutor,
+                    handleLogin, navigate, selectTutor: (t) => { selectedTutor.value = t; currentView.value = 'tutor-profile'; },
+                    startBooking, confirmBooking, cancelSession, rateTutor, updateProfile, openChat, openChatById, sendMessage
+                };
+            },
+            template: `
+                <div class="h-full w-full relative bg-white overflow-hidden">
+                    <transition name="fade" mode="out-in">
+                        <view-login v-if="currentView === 'login'" @login-success="handleLogin"></view-login>
+                        <div v-else class="h-full w-full bg-white relative">
+                            <view-dashboard v-if="currentView === 'home'" :sessions="sessions" :userData="userData" @cancel-session="cancelSession"></view-dashboard>
+                            <view-search v-else-if="currentView === 'search'" :tutors="tutors" @select-tutor="selectTutor" @back="navigate('home')"></view-search>
+                            <view-calendar-global v-else-if="currentView === 'calendar'" :sessions="sessions" @back="navigate('home')"></view-calendar-global>
+                            <view-user-profile v-else-if="currentView === 'profile-user'" :userData="userData" @logout="currentView = 'login'" @edit-profile="currentView = 'edit-profile'" @go-chats="currentView = 'chat-list'"></view-user-profile>
+                            <view-edit-profile v-else-if="currentView === 'edit-profile'" :userData="userData" @save="updateProfile" @cancel="currentView = 'profile-user'"></view-edit-profile>
+                            <view-tutor-profile v-else-if="currentView === 'tutor-profile'" :tutor="selectedTutor" @back="currentView='search'" @start-booking="startBooking" @rate="rateTutor" @open-chat="openChat"></view-tutor-profile>
+                            <view-booking v-else-if="currentView === 'booking'" :tutor="bookingTutor" @back="currentView='tutor-profile'" @confirm="confirmBooking"></view-booking>
+                            <view-chat-list v-else-if="currentView === 'chat-list'" :chats="chats" @back="navigate('profile-user')" @open-chat-id="openChatById"></view-chat-list>
+                            <view-chat-detail v-else-if="currentView === 'chat-detail'" :chat="selectedChat" @back="currentView='chat-list'" @send="sendMessage"></view-chat-detail>
+                            <nav-bar v-if="['home', 'search', 'calendar', 'profile-user'].includes(currentView)" :active-tab="currentView" @navigate="navigate"></nav-bar>
+                        </div>
+                    </transition>
+                </div>
+            `
+        }).mount('#app');
+    </script>
+</body>
+</html>
